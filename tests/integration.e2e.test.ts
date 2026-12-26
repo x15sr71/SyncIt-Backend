@@ -45,6 +45,8 @@ describeIf('client↔backend integration (supertest + nock)', () => {
     prisma = (await import('../src/db/prisma')).default;
     redis = (await import('../src/config/redis')).default;
 
+    await flushRateLimitKeys();
+
     const { encryptToken } = await import('../src/backend/utility/tokenCrypto');
 
     // Seed a dummy user with fake-but-encrypted provider tokens and a live
@@ -109,12 +111,24 @@ describeIf('client↔backend integration (supertest + nock)', () => {
       const { pool } = await import('../src/db/prisma');
       await pool.end().catch(() => {});
     }
-    if (redis) await redis.quit().catch(() => {});
+    if (redis) {
+      await flushRateLimitKeys().catch(() => {});
+      await redis.quit().catch(() => {});
+    }
   });
 
   beforeEach(() => {
     nock.cleanAll();
   });
+
+  /** Flush rate-limiter buckets so prior local/CI traffic cannot trigger 429s. */
+  async function flushRateLimitKeys() {
+    if (!redis) return;
+    const keys = await redis.keys('rl:global:*');
+    if (keys.length > 0) {
+      await redis.del(...keys);
+    }
+  }
 
   /** Gemini answers every chunk with "pick result 1 for every track". */
   function mockGemini() {
